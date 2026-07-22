@@ -1,0 +1,96 @@
+﻿// Create a small inline reference table for region mapping
+let StateRegions = datatable(State:string, Region:string) [
+    "TEXAS", "South",
+    "FLORIDA", "South",
+    "KANSAS", "Midwest",
+    "CALIFORNIA", "West",
+    "NEW YORK", "East"
+];
+StormEvents
+| where DamageProperty > 0
+| lookup StateRegions on State
+| summarize TotalDamage = sum(DamageProperty) by Region = coalesce(Region, "Other")
+| order by TotalDamage desc
+
+
+let Tornados = StormEvents 
+    | where EventType == "Tornado"
+    | project TornadoTime = StartTime, State, EventId;
+StormEvents
+| where EventType == "Thunderstorm Wind"
+| join kind=inner Tornados on State
+| extend TimeDifference = abs(StartTime - TornadoTime)
+| where TimeDifference between (0min .. 2h)
+| project State, StartTime, TornadoTime, TimeDifference
+| top 10 by TimeDifference asc
+
+
+StormEvents
+| where DamageProperty > 0
+| sort by State asc, DamageProperty desc
+| serialize 
+| extend RankInState = row_number(1, State != prev(State))
+| where RankInState <= 3
+| project State, RankInState, EventType, DamageProperty, StartTime
+
+
+StormEvents
+| where State == "TEXAS" and EventType == "Tornado"
+| sort by StartTime asc
+| serialize 
+| extend PreviousTornadoTime = prev(StartTime)
+| extend DaysSinceLastTornado = round((StartTime - PreviousTornadoTime) / 1d, 1)
+| project StartTime, EventType, PreviousTornadoTime, DaysSinceLastTornado, DamageProperty
+
+StormEvents
+| where State  == "KANSAS" and DamageProperty  > 0
+| sort by StartTime asc
+| serialize
+| extend RunningDamageTotal = row_cumsum(DamageProperty)
+| project StartTime, EventType, DamageProperty, RunningDamageTotal
+
+// 1. Prepare continuous daily event counts for Tornadoes in 2007
+StormEvents
+| where EventType == "Tornado"
+| make-series DailyTornadoes = count() default=0 on StartTime from datetime(2007-01-01) to datetime(2007-12-31) step 1d
+// 2. Run anomaly detection (threshold 1.5 sensitivity)
+| extend (anomalies, score, baseline) = series_decompose_anomalies(DailyTornadoes, 1.5)
+// 3. Render as an interactive chart
+| render timechart with (title="Tornado Outbreak Anomaly Detection (2007)")
+
+
+
+StormEvents
+| where EventType == "Hail"
+| make-series DailyHail = count() default=0 on StartTime from datetime(2007-01-01) to datetime(2007-12-31) step 1d
+| extend (Anomalies, Score, Baseline) = series_decompose_anomalies(DailyHail, 2.0)
+| mv-expand StartTime to scalar, DailyHail to scalar, Anomalies to scalar, Score to scalar, Baseline to scalar
+| where Anomalies == 1
+| project StartTime = todatetime(StartTime), ActualHailEvents = toint(DailyHail), ExpectedBaseline = round(todouble(Baseline), 1), AnomalyScore = round(todouble(Score), 2)
+| top 10 by ActualHailEvents desc
+
+
+let Horizon = 30; // Forecast 30 days ahead
+StormEvents
+| make-series DailyEvents = count() default=0 on StartTime from datetime(2007-01-01) to datetime(2007-12-31) + 30d step 1d
+| extend Forecast = series_decompose_forecast(DailyEvents, Horizon)
+| render timechart with (title="30-Day Severe Storm Activity Forecast")
+
+
+StormEvents
+| where EventType == "Hail"
+| make-series DailyHail = count() default=0 on StartTime from datetime(2007-01-01) to datetime(2007-12-31) step 1d
+| extend (Anomalies, Score, Baseline) = series_decompose_anomalies(DailyHail, 2.0)
+| mv-expand 
+    StartTime to typeof(datetime), 
+    DailyHail to typeof(long), 
+    Anomalies to typeof(long), 
+    Score to typeof(double), 
+    Baseline to typeof(double)
+| where Anomalies == 1
+| project 
+    StartTime, 
+    ActualHailEvents = DailyHail, 
+    ExpectedBaseline = round(Baseline, 1), 
+    AnomalyScore = round(Score, 2)
+| top 10 by ActualHailEvents desc

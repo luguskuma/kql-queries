@@ -1,0 +1,44 @@
+﻿
+StormEvents
+| take 10
+| project StartTime, State, EventType, DamageProperty, DeathsDirect
+
+StormEvents
+| where EventType == 'Hail'
+| where DamageProperty > 0
+| top 10 by DamageProperty desc  
+| project StartTime, State, EventType, DamageProperty, DeathsDirect
+
+StormEvents
+| summarize TotalEvents = count(), TotalDamage = sum(DamageProperty)
+| where TotalDamage > 0
+| order by TotalDamage desc
+
+StormEvents
+| summarize TotalDamageByEventType = sum(DamageProperty) by EventType
+
+StormEvents
+| where EventType == "Tornado"
+| summarize TornadoCount = count() by Month = bin(StartTime, 30d)
+| order by Month asc
+
+StormEvents
+| summarize TotalFatalities = sum(DeathsDirect) by EventType
+| top 10 by TotalFatalities > 0 desc
+
+StormEvents
+| where EpisodeNarrative has "flooding" or EpisodeNarrative has "heavy rain"
+|project  StartTime, EventType, EpisodeNarrative
+|take 10
+
+StormEvents
+| where EventNarrative matches regex @"(?i)\b(lightning|thunderstorm)\b"
+| project EventType, EventNarrative
+| take 10
+
+StormEvents
+| where EpisodeNarrative contains "reported"
+| parse EpisodeNarrative with * "reported in " City " with " *
+| where isnotempty(City)
+| project City, EpisodeNarrative
+| take 10
